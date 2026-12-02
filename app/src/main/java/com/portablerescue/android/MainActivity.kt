@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
@@ -39,6 +40,9 @@ class MainActivity : ComponentActivity() {
     private var status by mutableStateOf(
         "Connect a target phone using a USB OTG adapter."
     )
+    private var inspectionReport by mutableStateOf(
+        "Select a device and inspect its USB interfaces."
+    )
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -50,6 +54,7 @@ class MainActivity : ComponentActivity() {
 
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                     refreshDevices()
+                    inspectionReport = "Device disconnected."
                     status = "USB device disconnected."
                 }
 
@@ -58,11 +63,13 @@ class MainActivity : ComponentActivity() {
                         UsbManager.EXTRA_PERMISSION_GRANTED,
                         false
                     )
+
                     status = if (granted) {
-                        "USB permission granted. Device is ready for supported communication."
+                        "USB permission granted. Interface inspection is available."
                     } else {
                         "USB permission was not granted."
                     }
+
                     refreshDevices()
                 }
             }
@@ -100,12 +107,13 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
                             "POCKET RESCUE",
                             style = MaterialTheme.typography.headlineMedium
                         )
+
                         Text(
                             "Multi-brand Android diagnostics",
                             style = MaterialTheme.typography.titleMedium
@@ -121,6 +129,7 @@ class MainActivity : ComponentActivity() {
                                     style = MaterialTheme.typography.titleSmall
                                 )
                                 Text(status)
+
                                 Button(onClick = { refreshDevices() }) {
                                     Text("Refresh USB devices")
                                 }
@@ -136,7 +145,8 @@ class MainActivity : ComponentActivity() {
                             Text("No USB devices detected. Connect a phone through OTG.")
                         } else {
                             LazyColumn(
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 items(
                                     items = usbDevices,
@@ -145,13 +155,22 @@ class MainActivity : ComponentActivity() {
                                     Card(modifier = Modifier.fillMaxWidth()) {
                                         Column(
                                             modifier = Modifier.padding(14.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text(device.productName ?: "USB device")
                                             Text(
-                                                "Vendor ID: ${device.vendorId} • Product ID: ${device.productId}"
+                                                device.productName ?: "USB device",
+                                                style = MaterialTheme.typography.titleMedium
                                             )
-                                            Text("USB class: ${device.deviceClass}")
+
+                                            Text(
+                                                "Vendor ID: ${device.vendorId} • " +
+                                                    "Product ID: ${device.productId}"
+                                            )
+
+                                            Text(
+                                                "Device class: ${hex(device.deviceClass)}"
+                                            )
+
                                             Button(
                                                 onClick = {
                                                     requestUsbPermission(device)
@@ -159,12 +178,26 @@ class MainActivity : ComponentActivity() {
                                             ) {
                                                 Text(
                                                     if (usbManager.hasPermission(device)) {
-                                                        "Permission granted"
+                                                        "USB permission granted"
                                                     } else {
                                                         "Request USB permission"
                                                     }
                                                 )
                                             }
+
+                                            Button(
+                                                enabled = usbManager.hasPermission(device),
+                                                onClick = {
+                                                    inspectUsbDevice(device)
+                                                }
+                                            ) {
+                                                Text("Inspect USB interfaces")
+                                            }
+
+                                            Text(
+                                                inspectionReport,
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
                                         }
                                     }
                                 }
@@ -172,8 +205,9 @@ class MainActivity : ComponentActivity() {
                         }
 
                         Text(
-                            "Foundation milestone: USB detection and permission flow. " +
-                                "ADB, Fastboot and repair operations are not implemented yet.",
+                            "USB interface inspection milestone. " +
+                                "ADB protocol, Fastboot and repair operations " +
+                                "are not implemented yet.",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -197,11 +231,110 @@ class MainActivity : ComponentActivity() {
             device.deviceId,
             Intent(ACTION_USB_PERMISSION).setPackage(packageName),
             PendingIntent.FLAG_UPDATE_CURRENT or
-                if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+                if (Build.VERSION.SDK_INT >= 31) {
+                    PendingIntent.FLAG_MUTABLE
+                } else {
+                    0
+                }
         )
 
         usbManager.requestPermission(device, permissionIntent)
     }
+
+    private fun inspectUsbDevice(device: UsbDevice) {
+        if (!usbManager.hasPermission(device)) {
+            status = "Grant USB permission before inspecting this device."
+            return
+        }
+
+        inspectionReport = try {
+            buildString {
+                appendLine("USB INTERFACE REPORT")
+                appendLine("Device: ${device.productName ?: "Unknown"}")
+                appendLine("Vendor ID: ${hex(device.vendorId)}")
+                appendLine("Product ID: ${hex(device.productId)}")
+                appendLine("Interface count: ${device.interfaceCount}")
+                appendLine()
+
+                var adbFound = false
+
+                if (device.interfaceCount == 0) {
+                    appendLine("No USB interfaces were exposed.")
+                }
+
+                for (i in 0 until device.interfaceCount) {
+                    val usbInterface = device.getInterface(i)
+
+                    val interfaceClass = usbInterface.interfaceClass
+                    val subclass = usbInterface.interfaceSubclass
+                    val protocol = usbInterface.interfaceProtocol
+
+                    val isAdb = interfaceClass == 0xFF &&
+                        subclass == 0x42 &&
+                        protocol == 0x01
+
+                    if (isAdb) adbFound = true
+
+                    appendLine("INTERFACE ${i + 1}")
+                    appendLine("ID: ${usbInterface.id}")
+                    appendLine("Class: ${hex(interfaceClass)}")
+                    appendLine("Subclass: ${hex(subclass)}")
+                    appendLine("Protocol: ${hex(protocol)}")
+                    appendLine("Endpoints: ${usbInterface.endpointCount}")
+
+                    if (isAdb) {
+                        appendLine("ADB-compatible interface signature detected.")
+                    }
+
+                    for (j in 0 until usbInterface.endpointCount) {
+                        val endpoint = usbInterface.getEndpoint(j)
+
+                        val direction = when (endpoint.direction) {
+                            UsbConstants.USB_DIR_IN -> "IN (device to host)"
+                            UsbConstants.USB_DIR_OUT -> "OUT (host to device)"
+                            else -> "Unknown"
+                        }
+
+                        val type = when (endpoint.type) {
+                            UsbConstants.USB_ENDPOINT_XFER_CONTROL -> "CONTROL"
+                            UsbConstants.USB_ENDPOINT_XFER_ISOC -> "ISOCHRONOUS"
+                            UsbConstants.USB_ENDPOINT_XFER_BULK -> "BULK"
+                            UsbConstants.USB_ENDPOINT_XFER_INT -> "INTERRUPT"
+                            else -> "UNKNOWN"
+                        }
+
+                        appendLine(
+                            "  Endpoint ${j + 1}: " +
+                                "Address=${hex(endpoint.address)}, " +
+                                "Direction=$direction, Type=$type, " +
+                                "MaxPacket=${endpoint.maxPacketSize}"
+                        )
+                    }
+
+                    appendLine()
+                }
+
+                appendLine("ADB INTERFACE CHECK")
+                appendLine(
+                    if (adbFound) {
+                        "ADB-compatible interface signature found."
+                    } else {
+                        "No standard ADB interface signature detected."
+                    }
+                )
+                appendLine()
+                appendLine(
+                    "Note: Interface detection alone does not establish " +
+                        "an authenticated ADB connection."
+                )
+            }
+        } catch (e: Exception) {
+            "Interface inspection failed: ${e.message ?: "Unknown error"}"
+        }
+    }
+
+    private fun hex(value: Int): String =
+        "0x" + value.toString(16).uppercase().padStart(2, '0')
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(usbReceiver) }
