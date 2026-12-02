@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var usbManager: UsbManager
 
     private var usbDevices by mutableStateOf<List<UsbDevice>>(emptyList())
+    private var usbPermissions by mutableStateOf<Map<Int, Boolean>>(emptyMap())
     private var status by mutableStateOf(
         "Connect a target phone using a USB OTG adapter."
     )
@@ -49,6 +50,7 @@ class MainActivity : ComponentActivity() {
             when (intent.action) {
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
                     refreshDevices()
+                    inspectionReport = "Device detected. You can inspect its USB interfaces."
                     status = "USB device connected."
                 }
 
@@ -64,10 +66,18 @@ class MainActivity : ComponentActivity() {
                         false
                     )
 
+                    refreshDevices()
+
                     status = if (granted) {
                         "USB permission granted. Interface inspection is available."
                     } else {
                         "USB permission was not granted."
+                    }
+
+                    inspectionReport = if (granted) {
+                        "Permission granted. Tap Inspect USB interfaces to continue."
+                    } else {
+                        "USB permission was not granted. Try requesting permission again."
                     }
 
                     refreshDevices()
@@ -177,7 +187,7 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             ) {
                                                 Text(
-                                                    if (usbManager.hasPermission(device)) {
+                                                    if (usbPermissions[device.deviceId] == true) {
                                                         "USB permission granted"
                                                     } else {
                                                         "Request USB permission"
@@ -186,7 +196,7 @@ class MainActivity : ComponentActivity() {
                                             }
 
                                             Button(
-                                                enabled = usbManager.hasPermission(device),
+                                                enabled = usbPermissions[device.deviceId] == true,
                                                 onClick = {
                                                     inspectUsbDevice(device)
                                                 }
@@ -217,12 +227,22 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshDevices() {
-        usbDevices = usbManager.deviceList.values.toList()
+        val devices = usbManager.deviceList.values.toList()
+        usbDevices = devices
+        usbPermissions = devices.associate { device ->
+            device.deviceId to usbManager.hasPermission(device)
+        }
+
+        if (devices.isNotEmpty() && inspectionReport == "Device disconnected.") {
+            inspectionReport = "Device detected. You can inspect its USB interfaces."
+        }
     }
 
     private fun requestUsbPermission(device: UsbDevice) {
         if (usbManager.hasPermission(device)) {
+            usbPermissions = usbPermissions + (device.deviceId to true)
             status = "Permission already granted for this USB device."
+            inspectionReport = "Permission granted. Tap Inspect USB interfaces to continue."
             return
         }
 
