@@ -29,12 +29,50 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import java.io.File
+import com.flyfishxu.kadb.Kadb
+import com.flyfishxu.kadb.cert.KadbCert
+import com.flyfishxu.kadb.cert.OkioFilePrivateKeyStore
+import com.flyfishxu.kadb.usb.KadbUsb
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okio.Path.Companion.toPath
 
 private const val ACTION_USB_PERMISSION =
     "com.portablerescue.android.USB_PERMISSION"
 
 class MainActivity : ComponentActivity() {
     private lateinit var usbManager: UsbManager
+
+    private val activityScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val adbTransportMutex = Mutex()
+    // Tracks every created client until it has been closed exactly once.
+    // The separate lock also lets onDestroy close clients even if a coroutine
+    // responsible for asynchronous cleanup is cancelled during teardown.
+    private val adbClientCloseLock = Any()
+    private val adbManagedClients = mutableSetOf<Kadb>()
+    // Guarded by adbClientCloseLock so a client created during teardown
+    // cannot be registered after onDestroy has claimed the remaining clients.
+    private var activityDestroyed = false
+
+    private var adbClient: Kadb? = null
+    private var adbDeviceName: String? = null
+    private var adbTargetDeviceName: String? = null
+    private var adbAttemptId = 0
+
+    private var adbBusy by mutableStateOf(false)
+    private var adbConnected by mutableStateOf(false)
+    private var adbStatus by mutableStateOf("ADB is waiting for a device.")
+    private var adbReport by mutableStateOf("")
 
     private var usbDevices by mutableStateOf<List<UsbDevice>>(emptyList())
     private var usbPermissions by mutableStateOf<Map<Int, Boolean>>(emptyMap())
@@ -56,6 +94,15 @@ class MainActivity : ComponentActivity() {
 
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                     refreshDevices()
+
+                    if (adbTargetDeviceName != null &&
+                        usbManager.deviceList.values.none {
+                            it.deviceName == adbTargetDeviceName
+                        }
+                    ) {
+                        closeAdbSession("ADB device disconnected.")
+                    }
+
                     inspectionReport = "Device disconnected."
                     status = "USB device disconnected."
                 }
@@ -90,6 +137,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
+
+        val adbKeyFile = File(filesDir, "adb/adbkey.pem")
+        adbKeyFile.parentFile?.mkdirs()
+
+        KadbCert.configure(
+            store = OkioFilePrivateKeyStore(
+                adbKeyFile.absolutePath.toPath()
+            )
+        )
 
         val filter = IntentFilter().apply {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
@@ -142,6 +198,40 @@ class MainActivity : ComponentActivity() {
 
                                 Button(onClick = { refreshDevices() }) {
                                     Text("Refresh USB devices")
+                                }
+                            }
+                        }
+
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    "ADB CONNECTION",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+
+                                Text(adbStatus)
+
+                                if (adbReport.isNotBlank()) {
+                                    Text(
+                                        adbReport,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+
+                                if (adbConnected || adbBusy) {
+                                    Button(
+                                        onClick = {
+                                            closeAdbSession("ADB session closed.")
+                                        }
+                                    ) {
+                                        Text(
+                                            if (adbBusy) "Cancel ADB connection"
+                                            else "Disconnect ADB"
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -204,6 +294,33 @@ class MainActivity : ComponentActivity() {
                                                 Text("Inspect USB interfaces")
                                             }
 
+                                            val adbCompatible =
+                                                KadbUsb.isAdbDevice(device)
+
+                                            Button(
+                                                enabled =
+                                                    adbCompatible &&
+                                                    usbPermissions[device.deviceId] == true &&
+                                                    !adbBusy,
+                                                onClick = {
+                                                    connectAdb(device)
+                                                }
+                                            ) {
+                                                Text(
+                                                    when {
+                                                        !adbCompatible ->
+                                                            "ADB interface not detected"
+                                                        adbBusy ->
+                                                            "ADB connection in progress"
+                                                        adbConnected &&
+                                                            adbDeviceName == device.deviceName ->
+                                                            "ADB connected"
+                                                        else ->
+                                                            "Connect using ADB"
+                                                    }
+                                                )
+                                            }
+
                                             Text(
                                                 inspectionReport,
                                                 style = MaterialTheme.typography.bodySmall
@@ -215,9 +332,8 @@ class MainActivity : ComponentActivity() {
                         }
 
                         Text(
-                            "USB interface inspection milestone. " +
-                                "ADB protocol, Fastboot and repair operations " +
-                                "are not implemented yet.",
+                            "ADB read-only device identification is implemented. " +
+                                "Fastboot and repair operations are not implemented yet.",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -353,11 +469,272 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun connectAdb(device: UsbDevice) {
+        if (!usbManager.hasPermission(device)) {
+            adbStatus = "Grant USB permission before connecting with ADB."
+            return
+        }
+
+        if (!KadbUsb.isAdbDevice(device)) {
+            adbStatus = "This USB device does not expose a standard ADB interface."
+            return
+        }
+
+        if (adbBusy) return
+
+        adbAttemptId++
+        val attempt = adbAttemptId
+        val oldClient = adbClient
+
+        adbClient = null
+        adbDeviceName = null
+        adbTargetDeviceName = device.deviceName
+        adbConnected = false
+        adbBusy = true
+        adbReport = ""
+        adbStatus = "Preparing ADB connection."
+
+        activityScope.launch {
+            var client: Kadb? = null
+            var timeoutJob: kotlinx.coroutines.Job? = null
+
+            try {
+                // Serialize transport shutdown and creation. Never overlap USB clients.
+                adbTransportMutex.withLock {
+                    if (oldClient != null) {
+                        withContext(Dispatchers.IO) {
+                            closeAdbClientOnce(oldClient)
+                        }
+                    }
+
+                    if (attempt != adbAttemptId) return@withLock
+
+                    val stillConnected = usbManager.deviceList.values.any {
+                        it.deviceName == device.deviceName
+                    }
+                    if (!stillConnected || !usbManager.hasPermission(device)) {
+                        throw IllegalStateException(
+                            "USB device disconnected or permission is no longer available."
+                        )
+                    }
+
+                    // KadbUsb.create opens the USB transport; keep this blocking
+                    // operation off the Android main thread.
+                    val createdClient = withContext(Dispatchers.IO + NonCancellable) {
+                        // Keep creation and registry hand-off in one non-cancellable
+                        // IO section: cancellation must not discard a newly opened
+                        // USB client before teardown can claim or close it.
+                        val newClient = KadbUsb.create(this@MainActivity, device)
+                        val registered = synchronized(adbClientCloseLock) {
+                            if (activityDestroyed) {
+                                false
+                            } else {
+                                adbManagedClients.add(newClient)
+                                true
+                            }
+                        }
+
+                        if (registered) {
+                            newClient
+                        } else {
+                            runCatching { newClient.close() }
+                            null
+                        }
+                    }
+
+                    // Teardown won the race while USB creation was in progress.
+                    if (createdClient == null) return@withLock
+
+                    if (attempt != adbAttemptId) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { closeAdbClientOnce(createdClient) }
+                        }
+                        return@withLock
+                    }
+
+                    client = createdClient
+                    adbClient = createdClient
+                    adbDeviceName = device.deviceName
+                }
+
+                if (attempt != adbAttemptId) return@launch
+
+                val activeClient = client
+                    ?: throw IllegalStateException("ADB connection was cancelled before startup.")
+
+                adbStatus =
+                    "Connecting. Accept the USB debugging authorization prompt on the target phone."
+
+                // This 45-second limit covers authorization and the device report.
+                timeoutJob = activityScope.launch {
+                    delay(45_000)
+
+                    if (attempt == adbAttemptId &&
+                        adbClient === activeClient &&
+                        adbBusy
+                    ) {
+                        adbAttemptId++
+                        val timedOutAttempt = adbAttemptId
+                        adbBusy = true
+                        adbStatus = "ADB connection/report timed out. Closing USB session."
+
+                        adbTransportMutex.withLock {
+                            withContext(Dispatchers.IO) {
+                                runCatching { closeAdbClientOnce(activeClient) }
+                            }
+                        }
+
+                        if (adbAttemptId == timedOutAttempt &&
+                            adbClient === activeClient
+                        ) {
+                            adbClient = null
+                            adbDeviceName = null
+                            adbTargetDeviceName = null
+                            adbConnected = false
+                            adbBusy = false
+                            adbReport = ""
+                            adbStatus =
+                                "ADB timed out. Reconnect and accept the USB debugging authorization prompt."
+                        }
+                    }
+                }
+
+                val report = withContext(Dispatchers.IO) {
+                    val properties = listOf(
+                        "Manufacturer" to "ro.product.manufacturer",
+                        "Brand" to "ro.product.brand",
+                        "Model" to "ro.product.model",
+                        "Device" to "ro.product.device",
+                        "Android version" to "ro.build.version.release",
+                        "Android SDK" to "ro.build.version.sdk",
+                        "Build fingerprint" to "ro.build.fingerprint",
+                        "Security patch" to "ro.build.version.security_patch"
+                    )
+
+                    buildString {
+                        appendLine("AUTHENTICATED ADB DEVICE REPORT")
+                        appendLine()
+
+                        for ((label, property) in properties) {
+                            val value = activeClient.shell(
+                                "getprop $property"
+                            ).output.trim()
+                            appendLine("$label: ${value.ifBlank { "Not reported" }}")
+                        }
+                    }
+                }
+
+                if (attempt == adbAttemptId && adbClient === activeClient) {
+                    adbConnected = true
+                    adbBusy = false
+                    adbReport = report
+                    adbStatus = "ADB authenticated. Device information retrieved."
+                }
+            } catch (e: Exception) {
+                val failedClient = client
+
+                if (attempt == adbAttemptId) {
+                    if (failedClient != null) {
+                        adbTransportMutex.withLock {
+                            withContext(Dispatchers.IO) {
+                                runCatching { closeAdbClientOnce(failedClient) }
+                            }
+                        }
+                    }
+
+                    if (attempt == adbAttemptId) {
+                        if (adbClient === failedClient) adbClient = null
+                        adbDeviceName = null
+                        adbTargetDeviceName = null
+                        adbConnected = false
+                        adbBusy = false
+                        adbReport = ""
+                        adbStatus =
+                            "ADB connection failed or was not authorized: " +
+                                (e.message ?: "Unknown error")
+                    }
+                } else if (failedClient != null && adbClient !== failedClient) {
+                    // A newer attempt owns the UI; ensure this stale client is closed.
+                    adbTransportMutex.withLock {
+                        withContext(Dispatchers.IO) {
+                            runCatching { closeAdbClientOnce(failedClient) }
+                        }
+                    }
+                }
+            } finally {
+                timeoutJob?.cancel()
+                if (attempt == adbAttemptId && !adbConnected) {
+                    adbBusy = false
+                }
+            }
+        }
+    }
+
+    /** Close a client once, even if timeout, disconnect and teardown race. */
+    private fun closeAdbClientOnce(client: Kadb) {
+        // Claim ownership under the lock, but never perform blocking USB I/O
+        // while holding a monitor. This keeps Activity teardown responsive.
+        val shouldClose = synchronized(adbClientCloseLock) {
+            adbManagedClients.remove(client)
+        }
+
+        if (shouldClose) {
+            client.close()
+        }
+    }
+
+    private fun closeAdbSession(message: String) {
+        adbAttemptId++
+        val closingAttempt = adbAttemptId
+        val oldClient = adbClient
+
+        adbClient = null
+        adbDeviceName = null
+        adbTargetDeviceName = null
+        adbConnected = false
+        adbReport = ""
+        adbBusy = oldClient != null
+        adbStatus = message
+
+        if (oldClient != null) {
+            activityScope.launch {
+                adbTransportMutex.withLock {
+                    withContext(Dispatchers.IO) {
+                        runCatching { closeAdbClientOnce(oldClient) }
+                    }
+                }
+
+                if (adbAttemptId == closingAttempt) {
+                    adbBusy = false
+                }
+            }
+        }
+    }
+
     private fun hex(value: Int): String =
         "0x" + value.toString(16).uppercase().padStart(2, '0')
 
     override fun onDestroy() {
+        adbAttemptId++
         runCatching { unregisterReceiver(usbReceiver) }
+        // Claim all clients that have not already entered their close path.
+        // USB close may block while interrupting a pending read, so never do it
+        // on Android's main thread during Activity destruction.
+        val clientsToClose = synchronized(adbClientCloseLock) {
+            activityDestroyed = true
+            adbManagedClients.toList().also { adbManagedClients.clear() }
+        }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            clientsToClose.forEach { client ->
+                runCatching { client.close() }
+            }
+        }
+        adbClient = null
+        adbDeviceName = null
+        adbTargetDeviceName = null
+        adbConnected = false
+        adbBusy = false
+        activityScope.cancel()
         super.onDestroy()
     }
 }
