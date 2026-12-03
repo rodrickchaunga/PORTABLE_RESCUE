@@ -81,6 +81,9 @@ class MainActivity : ComponentActivity() {
     private var hardwareDiagnosticsBusy by mutableStateOf(false)
     private var hardwareDiagnosticsRequestId = 0L
     private var hardwareDiagnosticsReport by mutableStateOf("")
+    private var systemDiagnosticsBusy by mutableStateOf(false)
+    private var systemDiagnosticsRequestId = 0L
+    private var systemDiagnosticsReport by mutableStateOf("")
     private var selectedScreen by mutableStateOf(0)
 
     private var usbDevices by mutableStateOf<List<UsbDevice>>(emptyList())
@@ -205,6 +208,12 @@ class MainActivity : ComponentActivity() {
                                 icon = { Text("CPU") },
                                 label = { Text("Hardware") }
                             )
+                            NavigationBarItem(
+                                selected = selectedScreen == 4,
+                                onClick = { selectedScreen = 4 },
+                                icon = { Text("LOG") },
+                                label = { Text("System") }
+                            )
                         }
                     }
                 ) { innerPadding ->
@@ -224,7 +233,8 @@ class MainActivity : ComponentActivity() {
                                 0 -> "USB repair workstation"
                                 1 -> "Android Debug Bridge"
                                 2 -> "Device information"
-                                else -> "Read-only hardware checks"
+                                3 -> "Read-only hardware checks"
+                                else -> "Recent Android warnings and errors"
                             },
                             style = MaterialTheme.typography.titleSmall
                         )
@@ -378,6 +388,51 @@ class MainActivity : ComponentActivity() {
                                                 }
                                                 if (adbReport.isNotBlank()) {
                                                     Text(adbReport, style = MaterialTheme.typography.bodySmall)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            4 -> {
+                                LazyColumn(
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(
+                                                modifier = Modifier.padding(16.dp),
+                                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Text(
+                                                    "SYSTEM DIAGNOSTICS CENTRE",
+                                                    style = MaterialTheme.typography.titleMedium
+                                                )
+                                                Text(
+                                                    "Collect a recent, read-only snapshot of Android warnings and errors."
+                                                )
+                                                Text(
+                                                    "Privacy warning: system logs may contain personal information. " +
+                                                        "Review the output before sharing it."
+                                                )
+                                                Button(
+                                                    enabled = adbConnected && !adbBusy &&
+                                                        !deviceInfoBusy && !hardwareDiagnosticsBusy &&
+                                                        !systemDiagnosticsBusy,
+                                                    onClick = { refreshSystemDiagnostics() }
+                                                ) {
+                                                    Text(
+                                                        if (systemDiagnosticsBusy)
+                                                            "Collecting system logs..."
+                                                        else "Collect recent system logs"
+                                                    )
+                                                }
+                                                if (systemDiagnosticsReport.isNotBlank()) {
+                                                    Text(
+                                                        systemDiagnosticsReport,
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
                                                 }
                                             }
                                         }
@@ -764,7 +819,7 @@ class MainActivity : ComponentActivity() {
             adbStatus = "Connect and authorize an Android device before refreshing its information."
             return
         }
-        if (deviceInfoBusy || hardwareDiagnosticsBusy) return
+        if (deviceInfoBusy || hardwareDiagnosticsBusy || systemDiagnosticsBusy) return
 
         val requestId = ++deviceInfoRequestId
         deviceInfoBusy = true
@@ -809,7 +864,7 @@ class MainActivity : ComponentActivity() {
             adbStatus = "Connect and authorize an Android device before running hardware diagnostics."
             return
         }
-        if (deviceInfoBusy || hardwareDiagnosticsBusy) return
+        if (deviceInfoBusy || hardwareDiagnosticsBusy || systemDiagnosticsBusy) return
 
         val requestId = ++hardwareDiagnosticsRequestId
         hardwareDiagnosticsBusy = true
@@ -857,6 +912,48 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun refreshSystemDiagnostics() {
+        val activeClient = adbClient
+        if (activeClient == null || !adbConnected) {
+            adbStatus = "Connect and authorize an Android device before collecting system logs."
+            return
+        }
+        if (deviceInfoBusy || hardwareDiagnosticsBusy || systemDiagnosticsBusy) return
+
+        val requestId = ++systemDiagnosticsRequestId
+        systemDiagnosticsBusy = true
+
+        activityScope.launch {
+            try {
+                val report = withContext(Dispatchers.IO) {
+                    val output = activeClient.shell(SYSTEM_DIAGNOSTICS_COMMAND).output
+                    formatSystemDiagnostics(output)
+                }
+
+                if (systemDiagnosticsRequestId == requestId &&
+                    adbClient === activeClient &&
+                    adbConnected
+                ) {
+                    systemDiagnosticsReport = report
+                    adbStatus = "System log snapshot collected. No device settings were changed."
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (systemDiagnosticsRequestId == requestId &&
+                    adbClient === activeClient
+                ) {
+                    systemDiagnosticsReport =
+                        "System log collection failed: ${e.message ?: "Access may be restricted."}"
+                }
+            } finally {
+                if (systemDiagnosticsRequestId == requestId) {
+                    systemDiagnosticsBusy = false
+                }
+            }
+        }
+    }
+
     /** Close a client once, even if timeout, disconnect and teardown race. */
     private fun closeAdbClientOnce(client: Kadb) {
         // Claim ownership under the lock, but never perform blocking USB I/O
@@ -886,6 +983,9 @@ class MainActivity : ComponentActivity() {
         hardwareDiagnosticsRequestId++
         hardwareDiagnosticsBusy = false
         hardwareDiagnosticsReport = ""
+        systemDiagnosticsRequestId++
+        systemDiagnosticsBusy = false
+        systemDiagnosticsReport = ""
         adbStatus = message
 
         if (oldClient != null) {
