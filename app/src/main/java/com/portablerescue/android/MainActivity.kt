@@ -73,6 +73,8 @@ class MainActivity : ComponentActivity() {
     private var adbConnected by mutableStateOf(false)
     private var adbStatus by mutableStateOf("ADB is waiting for a device.")
     private var adbReport by mutableStateOf("")
+    private var deviceInfoBusy by mutableStateOf(false)
+    private var deviceInfoRequestId = 0L
 
     private var usbDevices by mutableStateOf<List<UsbDevice>>(emptyList())
     private var usbPermissions by mutableStateOf<Map<Int, Boolean>>(emptyMap())
@@ -214,13 +216,6 @@ class MainActivity : ComponentActivity() {
 
                                 Text(adbStatus)
 
-                                if (adbReport.isNotBlank()) {
-                                    Text(
-                                        adbReport,
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-
                                 if (adbConnected || adbBusy) {
                                     Button(
                                         onClick = {
@@ -232,6 +227,43 @@ class MainActivity : ComponentActivity() {
                                             else "Disconnect ADB"
                                         )
                                     }
+                                }
+                            }
+                        }
+
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    "DEVICE INFORMATION CENTRE",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+
+                                Text(
+                                    if (adbConnected) {
+                                        "Read-only information reported by the connected Android device."
+                                    } else {
+                                        "Connect and authorize an Android device with ADB to view its information."
+                                    }
+                                )
+
+                                Button(
+                                    enabled = adbConnected && !adbBusy && !deviceInfoBusy,
+                                    onClick = { refreshDeviceInformation() }
+                                ) {
+                                    Text(
+                                        if (deviceInfoBusy) "Refreshing device information..."
+                                        else "Refresh device information"
+                                    )
+                                }
+
+                                if (adbReport.isNotBlank()) {
+                                    Text(
+                                        adbReport,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
                                 }
                             }
                         }
@@ -600,26 +632,17 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val report = withContext(Dispatchers.IO) {
-                    val properties = listOf(
-                        "Manufacturer" to "ro.product.manufacturer",
-                        "Brand" to "ro.product.brand",
-                        "Model" to "ro.product.model",
-                        "Device" to "ro.product.device",
-                        "Android version" to "ro.build.version.release",
-                        "Android SDK" to "ro.build.version.sdk",
-                        "Build fingerprint" to "ro.build.fingerprint",
-                        "Security patch" to "ro.build.version.security_patch"
-                    )
-
                     buildString {
-                        appendLine("AUTHENTICATED ADB DEVICE REPORT")
+                        appendLine("READ-ONLY ANDROID DEVICE INFORMATION")
                         appendLine()
 
-                        for ((label, property) in properties) {
+                        for (field in DEVICE_INFO_FIELDS) {
                             val value = activeClient.shell(
-                                "getprop $property"
+                                "getprop ${field.property}"
                             ).output.trim()
-                            appendLine("$label: ${value.ifBlank { "Not reported" }}")
+                            appendLine(
+                                "${field.label}: ${value.ifBlank { "Not reported" }}"
+                            )
                         }
                     }
                 }
@@ -670,6 +693,51 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun refreshDeviceInformation() {
+        val activeClient = adbClient
+        if (activeClient == null || !adbConnected) {
+            adbStatus = "Connect and authorize an Android device before refreshing its information."
+            return
+        }
+        if (deviceInfoBusy) return
+
+        val requestId = ++deviceInfoRequestId
+        deviceInfoBusy = true
+        activityScope.launch {
+            try {
+                val report = withContext(Dispatchers.IO) {
+                    buildString {
+                        appendLine("READ-ONLY ANDROID DEVICE INFORMATION")
+                        appendLine()
+
+                        for (field in DEVICE_INFO_FIELDS) {
+                            val value = activeClient.shell(
+                                "getprop ${field.property}"
+                            ).output.trim()
+                            appendLine(
+                                "${field.label}: ${value.ifBlank { "Not reported" }}"
+                            )
+                        }
+                    }
+                }
+
+                if (deviceInfoRequestId == requestId && adbClient === activeClient && adbConnected) {
+                    adbReport = report
+                    adbStatus = "Device information refreshed successfully."
+                }
+            } catch (e: Exception) {
+                if (deviceInfoRequestId == requestId && adbClient === activeClient) {
+                    adbReport = "Device information refresh failed: " +
+                        (e.message ?: "Unknown error")
+                }
+            } finally {
+                if (deviceInfoRequestId == requestId) {
+                    deviceInfoBusy = false
+                }
+            }
+        }
+    }
+
     /** Close a client once, even if timeout, disconnect and teardown race. */
     private fun closeAdbClientOnce(client: Kadb) {
         // Claim ownership under the lock, but never perform blocking USB I/O
@@ -694,6 +762,8 @@ class MainActivity : ComponentActivity() {
         adbConnected = false
         adbReport = ""
         adbBusy = oldClient != null
+        deviceInfoRequestId++
+        deviceInfoBusy = false
         adbStatus = message
 
         if (oldClient != null) {
