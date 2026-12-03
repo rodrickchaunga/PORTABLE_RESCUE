@@ -22,6 +22,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -78,6 +81,7 @@ class MainActivity : ComponentActivity() {
     private var hardwareDiagnosticsBusy by mutableStateOf(false)
     private var hardwareDiagnosticsRequestId = 0L
     private var hardwareDiagnosticsReport by mutableStateOf("")
+    private var selectedScreen by mutableStateOf(0)
 
     private var usbDevices by mutableStateOf<List<UsbDevice>>(emptyList())
     private var usbPermissions by mutableStateOf<Map<Int, Boolean>>(emptyMap())
@@ -173,250 +177,257 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    bottomBar = {
+                        NavigationBar {
+                            NavigationBarItem(
+                                selected = selectedScreen == 0,
+                                onClick = { selectedScreen = 0 },
+                                icon = { Text("⌂") },
+                                label = { Text("Home") }
+                            )
+                            NavigationBarItem(
+                                selected = selectedScreen == 1,
+                                onClick = { selectedScreen = 1 },
+                                icon = { Text("ADB") },
+                                label = { Text("ADB") }
+                            )
+                            NavigationBarItem(
+                                selected = selectedScreen == 2,
+                                onClick = { selectedScreen = 2 },
+                                icon = { Text("i") },
+                                label = { Text("Device") }
+                            )
+                            NavigationBarItem(
+                                selected = selectedScreen == 3,
+                                onClick = { selectedScreen = 3 },
+                                icon = { Text("CPU") },
+                                label = { Text("Hardware") }
+                            )
+                        }
+                    }
+                ) { innerPadding ->
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .padding(innerPadding)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
                             "POCKET RESCUE",
-                            style = MaterialTheme.typography.headlineMedium
+                            style = MaterialTheme.typography.headlineSmall
                         )
-
                         Text(
-                            "Multi-brand Android diagnostics",
-                            style = MaterialTheme.typography.titleMedium
+                            when (selectedScreen) {
+                                0 -> "USB repair workstation"
+                                1 -> "Android Debug Bridge"
+                                2 -> "Device information"
+                                else -> "Read-only hardware checks"
+                            },
+                            style = MaterialTheme.typography.titleSmall
                         )
 
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    "USB WORKSTATION",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(status)
-
-                                Button(onClick = { refreshDevices() }) {
-                                    Text("Refresh USB devices")
-                                }
-                            }
-                        }
-
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    "ADB CONNECTION",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-
-                                Text(adbStatus)
-
-                                if (adbConnected || adbBusy) {
-                                    Button(
-                                        onClick = {
-                                            closeAdbSession("ADB session closed.")
+                        when (selectedScreen) {
+                            0 -> {
+                                LazyColumn(
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(
+                                                modifier = Modifier.padding(14.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text("USB WORKSTATION", style = MaterialTheme.typography.titleSmall)
+                                                Text(status)
+                                                Button(onClick = { refreshDevices() }) {
+                                                    Text("Refresh USB devices")
+                                                }
+                                            }
                                         }
-                                    ) {
+                                    }
+                                    item {
                                         Text(
-                                            if (adbBusy) "Cancel ADB connection"
-                                            else "Disconnect ADB"
+                                            "Connected USB devices (${usbDevices.size})",
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                    }
+                                    if (usbDevices.isEmpty()) {
+                                        item {
+                                            Text("No USB devices detected. Connect a phone through OTG.")
+                                        }
+                                    } else {
+                                        items(items = usbDevices, key = { it.deviceId }) { device ->
+                                            Card(modifier = Modifier.fillMaxWidth()) {
+                                                Column(
+                                                    modifier = Modifier.padding(14.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Text(
+                                                        device.productName ?: "USB device",
+                                                        style = MaterialTheme.typography.titleMedium
+                                                    )
+                                                    Text(
+                                                        "Vendor ID: ${device.vendorId} • Product ID: ${device.productId}"
+                                                    )
+                                                    Text("Device class: ${hex(device.deviceClass)}")
+                                                    Button(onClick = { requestUsbPermission(device) }) {
+                                                        Text(
+                                                            if (usbPermissions[device.deviceId] == true)
+                                                                "USB permission granted"
+                                                            else "Request USB permission"
+                                                        )
+                                                    }
+                                                    Button(
+                                                        enabled = usbPermissions[device.deviceId] == true,
+                                                        onClick = { inspectUsbDevice(device) }
+                                                    ) {
+                                                        Text("Inspect USB interfaces")
+                                                    }
+                                                    val adbCompatible = KadbUsb.isAdbDevice(device)
+                                                    Button(
+                                                        enabled = adbCompatible &&
+                                                            usbPermissions[device.deviceId] == true &&
+                                                            !adbBusy,
+                                                        onClick = { connectAdb(device) }
+                                                    ) {
+                                                        Text(
+                                                            when {
+                                                                !adbCompatible -> "ADB interface not detected"
+                                                                adbBusy -> "ADB connection in progress"
+                                                                adbConnected && adbDeviceName == device.deviceName ->
+                                                                    "ADB connected"
+                                                                else -> "Connect using ADB"
+                                                            }
+                                                        )
+                                                    }
+                                                    Text(inspectionReport, style = MaterialTheme.typography.bodySmall)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    item {
+                                        Text(
+                                            "More repair tools will be added in dedicated sections. " +
+                                                "Fastboot and flashing are not available yet.",
+                                            style = MaterialTheme.typography.bodySmall
                                         )
                                     }
                                 }
                             }
-                        }
-
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    "DEVICE INFORMATION CENTRE",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-
-                                Text(
-                                    if (adbConnected) {
-                                        "Read-only information reported by the connected Android device."
-                                    } else {
-                                        "Connect and authorize an Android device with ADB to view its information."
-                                    }
-                                )
-
-                                Button(
-                                    enabled = adbConnected &&
-                                        !adbBusy &&
-                                        !deviceInfoBusy &&
-                                        !hardwareDiagnosticsBusy,
-                                    onClick = { refreshDeviceInformation() }
+                            1 -> {
+                                LazyColumn(
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Text(
-                                        if (deviceInfoBusy) "Refreshing device information..."
-                                        else "Refresh device information"
-                                    )
-                                }
-
-                                if (adbReport.isNotBlank()) {
-                                    Text(
-                                        adbReport,
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-                            }
-                        }
-
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    "HARDWARE DIAGNOSTICS CENTRE",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-
-                                Text(
-                                    if (adbConnected) {
-                                        "Read-only battery, memory, storage and CPU checks from the connected Android device."
-                                    } else {
-                                        "Connect and authorize an Android device with ADB to run hardware diagnostics."
-                                    }
-                                )
-
-                                Button(
-                                    enabled = adbConnected &&
-                                        !adbBusy &&
-                                        !deviceInfoBusy &&
-                                        !hardwareDiagnosticsBusy,
-                                    onClick = { refreshHardwareDiagnostics() }
-                                ) {
-                                    Text(
-                                        if (hardwareDiagnosticsBusy) {
-                                            "Running hardware diagnostics..."
-                                        } else {
-                                            "Run hardware diagnostics"
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(
+                                                modifier = Modifier.padding(16.dp),
+                                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Text("ADB CONNECTION", style = MaterialTheme.typography.titleMedium)
+                                                Text(adbStatus)
+                                                if (adbConnected || adbBusy) {
+                                                    Button(onClick = { closeAdbSession("ADB session closed.") }) {
+                                                        Text(if (adbBusy) "Cancel ADB connection" else "Disconnect ADB")
+                                                    }
+                                                }
+                                                Text(
+                                                    "Connect a target phone from Home, grant USB permission, " +
+                                                        "then accept its USB debugging authorization prompt."
+                                                )
+                                            }
                                         }
-                                    )
-                                }
-
-                                if (hardwareDiagnosticsReport.isNotBlank()) {
-                                    Text(
-                                        hardwareDiagnosticsReport,
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
+                                    }
                                 }
                             }
-                        }
-
-                        Text(
-                            "Connected USB devices (${usbDevices.size})",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-
-                        if (usbDevices.isEmpty()) {
-                            Text("No USB devices detected. Connect a phone through OTG.")
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                items(
-                                    items = usbDevices,
-                                    key = { it.deviceId }
-                                ) { device ->
-                                    Card(modifier = Modifier.fillMaxWidth()) {
-                                        Column(
-                                            modifier = Modifier.padding(14.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Text(
-                                                device.productName ?: "USB device",
-                                                style = MaterialTheme.typography.titleMedium
-                                            )
-
-                                            Text(
-                                                "Vendor ID: ${device.vendorId} • " +
-                                                    "Product ID: ${device.productId}"
-                                            )
-
-                                            Text(
-                                                "Device class: ${hex(device.deviceClass)}"
-                                            )
-
-                                            Button(
-                                                onClick = {
-                                                    requestUsbPermission(device)
-                                                }
+                            2 -> {
+                                LazyColumn(
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(
+                                                modifier = Modifier.padding(16.dp),
+                                                verticalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
                                                 Text(
-                                                    if (usbPermissions[device.deviceId] == true) {
-                                                        "USB permission granted"
-                                                    } else {
-                                                        "Request USB permission"
-                                                    }
+                                                    "DEVICE INFORMATION CENTRE",
+                                                    style = MaterialTheme.typography.titleMedium
                                                 )
-                                            }
-
-                                            Button(
-                                                enabled = usbPermissions[device.deviceId] == true,
-                                                onClick = {
-                                                    inspectUsbDevice(device)
+                                                Text(
+                                                    if (adbConnected)
+                                                        "Read-only information reported by the connected Android device."
+                                                    else
+                                                        "Connect and authorize an Android device with ADB to view its information."
+                                                )
+                                                Button(
+                                                    enabled = adbConnected && !adbBusy &&
+                                                        !deviceInfoBusy && !hardwareDiagnosticsBusy,
+                                                    onClick = { refreshDeviceInformation() }
+                                                ) {
+                                                    Text(
+                                                        if (deviceInfoBusy) "Refreshing device information..."
+                                                        else "Refresh device information"
+                                                    )
                                                 }
-                                            ) {
-                                                Text("Inspect USB interfaces")
-                                            }
-
-                                            val adbCompatible =
-                                                KadbUsb.isAdbDevice(device)
-
-                                            Button(
-                                                enabled =
-                                                    adbCompatible &&
-                                                    usbPermissions[device.deviceId] == true &&
-                                                    !adbBusy,
-                                                onClick = {
-                                                    connectAdb(device)
+                                                if (adbReport.isNotBlank()) {
+                                                    Text(adbReport, style = MaterialTheme.typography.bodySmall)
                                                 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            else -> {
+                                LazyColumn(
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(
+                                                modifier = Modifier.padding(16.dp),
+                                                verticalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
                                                 Text(
-                                                    when {
-                                                        !adbCompatible ->
-                                                            "ADB interface not detected"
-                                                        adbBusy ->
-                                                            "ADB connection in progress"
-                                                        adbConnected &&
-                                                            adbDeviceName == device.deviceName ->
-                                                            "ADB connected"
-                                                        else ->
-                                                            "Connect using ADB"
-                                                    }
+                                                    "HARDWARE DIAGNOSTICS CENTRE",
+                                                    style = MaterialTheme.typography.titleMedium
                                                 )
+                                                Text(
+                                                    if (adbConnected)
+                                                        "Read-only battery, memory, storage and CPU checks from the connected Android device."
+                                                    else
+                                                        "Connect and authorize an Android device with ADB to run hardware diagnostics."
+                                                )
+                                                Button(
+                                                    enabled = adbConnected && !adbBusy &&
+                                                        !deviceInfoBusy && !hardwareDiagnosticsBusy,
+                                                    onClick = { refreshHardwareDiagnostics() }
+                                                ) {
+                                                    Text(
+                                                        if (hardwareDiagnosticsBusy)
+                                                            "Running hardware diagnostics..."
+                                                        else "Run hardware diagnostics"
+                                                    )
+                                                }
+                                                if (hardwareDiagnosticsReport.isNotBlank()) {
+                                                    Text(
+                                                        hardwareDiagnosticsReport,
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
+                                                }
                                             }
-
-                                            Text(
-                                                inspectionReport,
-                                                style = MaterialTheme.typography.bodySmall
-                                            )
                                         }
                                     }
                                 }
                             }
                         }
-
-                        Text(
-                            "ADB read-only device identification is implemented. " +
-                                "Fastboot and repair operations are not implemented yet.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
                     }
                 }
             }
