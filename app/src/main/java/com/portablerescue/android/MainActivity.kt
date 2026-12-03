@@ -75,6 +75,9 @@ class MainActivity : ComponentActivity() {
     private var adbReport by mutableStateOf("")
     private var deviceInfoBusy by mutableStateOf(false)
     private var deviceInfoRequestId = 0L
+    private var hardwareDiagnosticsBusy by mutableStateOf(false)
+    private var hardwareDiagnosticsRequestId = 0L
+    private var hardwareDiagnosticsReport by mutableStateOf("")
 
     private var usbDevices by mutableStateOf<List<UsbDevice>>(emptyList())
     private var usbPermissions by mutableStateOf<Map<Int, Boolean>>(emptyMap())
@@ -250,7 +253,10 @@ class MainActivity : ComponentActivity() {
                                 )
 
                                 Button(
-                                    enabled = adbConnected && !adbBusy && !deviceInfoBusy,
+                                    enabled = adbConnected &&
+                                        !adbBusy &&
+                                        !deviceInfoBusy &&
+                                        !hardwareDiagnosticsBusy,
                                     onClick = { refreshDeviceInformation() }
                                 ) {
                                     Text(
@@ -262,6 +268,49 @@ class MainActivity : ComponentActivity() {
                                 if (adbReport.isNotBlank()) {
                                     Text(
                                         adbReport,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
+                        }
+
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    "HARDWARE DIAGNOSTICS CENTRE",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+
+                                Text(
+                                    if (adbConnected) {
+                                        "Read-only battery, memory, storage and CPU checks from the connected Android device."
+                                    } else {
+                                        "Connect and authorize an Android device with ADB to run hardware diagnostics."
+                                    }
+                                )
+
+                                Button(
+                                    enabled = adbConnected &&
+                                        !adbBusy &&
+                                        !deviceInfoBusy &&
+                                        !hardwareDiagnosticsBusy,
+                                    onClick = { refreshHardwareDiagnostics() }
+                                ) {
+                                    Text(
+                                        if (hardwareDiagnosticsBusy) {
+                                            "Running hardware diagnostics..."
+                                        } else {
+                                            "Run hardware diagnostics"
+                                        }
+                                    )
+                                }
+
+                                if (hardwareDiagnosticsReport.isNotBlank()) {
+                                    Text(
+                                        hardwareDiagnosticsReport,
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
@@ -524,6 +573,11 @@ class MainActivity : ComponentActivity() {
         adbConnected = false
         adbBusy = true
         adbReport = ""
+        deviceInfoRequestId++
+        deviceInfoBusy = false
+        hardwareDiagnosticsRequestId++
+        hardwareDiagnosticsBusy = false
+        hardwareDiagnosticsReport = ""
         adbStatus = "Preparing ADB connection."
 
         activityScope.launch {
@@ -699,7 +753,7 @@ class MainActivity : ComponentActivity() {
             adbStatus = "Connect and authorize an Android device before refreshing its information."
             return
         }
-        if (deviceInfoBusy) return
+        if (deviceInfoBusy || hardwareDiagnosticsBusy) return
 
         val requestId = ++deviceInfoRequestId
         deviceInfoBusy = true
@@ -738,6 +792,60 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun refreshHardwareDiagnostics() {
+        val activeClient = adbClient
+        if (activeClient == null || !adbConnected) {
+            adbStatus = "Connect and authorize an Android device before running hardware diagnostics."
+            return
+        }
+        if (deviceInfoBusy || hardwareDiagnosticsBusy) return
+
+        val requestId = ++hardwareDiagnosticsRequestId
+        hardwareDiagnosticsBusy = true
+
+        activityScope.launch {
+            try {
+                val report = withContext(Dispatchers.IO) {
+                    val outputs = linkedMapOf<String, String>()
+
+                    for (field in HARDWARE_DIAGNOSTIC_COMMANDS) {
+                        outputs[field.label] = try {
+                            activeClient.shell(field.command).output.trim()
+                                .ifBlank { "Not reported by this device." }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            "Unavailable: ${e.message ?: "Command not supported or access restricted."}"
+                        }
+                    }
+
+                    formatHardwareDiagnostics(outputs)
+                }
+
+                if (hardwareDiagnosticsRequestId == requestId &&
+                    adbClient === activeClient &&
+                    adbConnected
+                ) {
+                    hardwareDiagnosticsReport = report
+                    adbStatus = "Hardware diagnostics completed. All checks were read-only."
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (hardwareDiagnosticsRequestId == requestId &&
+                    adbClient === activeClient
+                ) {
+                    hardwareDiagnosticsReport =
+                        "Hardware diagnostics failed: ${e.message ?: "Unknown error"}"
+                }
+            } finally {
+                if (hardwareDiagnosticsRequestId == requestId) {
+                    hardwareDiagnosticsBusy = false
+                }
+            }
+        }
+    }
+
     /** Close a client once, even if timeout, disconnect and teardown race. */
     private fun closeAdbClientOnce(client: Kadb) {
         // Claim ownership under the lock, but never perform blocking USB I/O
@@ -764,6 +872,9 @@ class MainActivity : ComponentActivity() {
         adbBusy = oldClient != null
         deviceInfoRequestId++
         deviceInfoBusy = false
+        hardwareDiagnosticsRequestId++
+        hardwareDiagnosticsBusy = false
+        hardwareDiagnosticsReport = ""
         adbStatus = message
 
         if (oldClient != null) {
