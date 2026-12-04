@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
     private var appDiagnosticsBusy by mutableStateOf(false)
     private var appDiagnosticsRequestId = 0L
     private var appDiagnosticsReport by mutableStateOf("")
+    private var appDiagnosticsFilter by mutableStateOf(AppDiagnostics.Filter.ALL)
     private var selectedScreen by mutableStateOf(0)
 
     private var usbDevices by mutableStateOf<List<UsbDevice>>(emptyList())
@@ -463,18 +464,71 @@ class MainActivity : ComponentActivity() {
                                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
                                                 Text(
-                                                    "APP DIAGNOSTICS CENTRE",
+                                                    "ANDROID APPLICATION INVENTORY",
                                                     style = MaterialTheme.typography.titleMedium
                                                 )
+
                                                 Text(
-                                                    if (adbConnected)
-                                                        "Read-only inventory of third-party applications installed on the connected Android device."
-                                                    else
-                                                        "Connect and authorize an Android device with ADB to inspect its installed application packages."
+                                                    "Inspect system and third-party applications installed on the connected Android device."
                                                 )
+
                                                 Text(
-                                                    "Privacy note: this lists package names only. It does not access private app data or modify applications."
+                                                    "Select an inventory category:"
                                                 )
+
+                                                Button(
+                                                    enabled = !appDiagnosticsBusy,
+                                                    onClick = {
+                                                        appDiagnosticsFilter = AppDiagnostics.Filter.ALL
+                                                    }
+                                                ) {
+                                                    Text(if (appDiagnosticsFilter == AppDiagnostics.Filter.ALL) "✓ All Apps" else "All Apps")
+                                                }
+
+                                                Button(
+                                                    enabled = !appDiagnosticsBusy,
+                                                    onClick = {
+                                                        appDiagnosticsFilter = AppDiagnostics.Filter.SYSTEM
+                                                    }
+                                                ) {
+                                                    Text(if (appDiagnosticsFilter == AppDiagnostics.Filter.SYSTEM) "✓ System Apps" else "System Apps")
+                                                }
+
+                                                Button(
+                                                    enabled = !appDiagnosticsBusy,
+                                                    onClick = {
+                                                        appDiagnosticsFilter = AppDiagnostics.Filter.USER
+                                                    }
+                                                ) {
+                                                    Text(if (appDiagnosticsFilter == AppDiagnostics.Filter.USER) "✓ User Apps" else "User Apps")
+                                                }
+
+                                                Button(
+                                                    enabled = !appDiagnosticsBusy,
+                                                    onClick = {
+                                                        appDiagnosticsFilter = AppDiagnostics.Filter.ENABLED
+                                                    }
+                                                ) {
+                                                    Text(if (appDiagnosticsFilter == AppDiagnostics.Filter.ENABLED) "✓ Enabled Apps" else "Enabled Apps")
+                                                }
+
+                                                Button(
+                                                    enabled = !appDiagnosticsBusy,
+                                                    onClick = {
+                                                        appDiagnosticsFilter = AppDiagnostics.Filter.DISABLED
+                                                    }
+                                                ) {
+                                                    Text(if (appDiagnosticsFilter == AppDiagnostics.Filter.DISABLED) "✓ Disabled Apps" else "Disabled Apps")
+                                                }
+
+                                                Text(
+                                                    "Selected category: ${appDiagnosticsFilter.title}"
+                                                )
+
+                                                Text(
+                                                    "APK installation paths are displayed where Android makes them available. Private application data is not accessed."
+                                                )
+
                                                 Button(
                                                     enabled = adbConnected && !adbBusy &&
                                                         !deviceInfoBusy && !hardwareDiagnosticsBusy &&
@@ -483,10 +537,11 @@ class MainActivity : ComponentActivity() {
                                                 ) {
                                                     Text(
                                                         if (appDiagnosticsBusy)
-                                                            "Reading installed apps..."
-                                                        else "Scan installed apps"
+                                                            "Scanning applications..."
+                                                        else "Scan selected category"
                                                     )
                                                 }
+
                                                 if (appDiagnosticsReport.isNotBlank()) {
                                                     Text(
                                                         appDiagnosticsReport,
@@ -1023,10 +1078,12 @@ class MainActivity : ComponentActivity() {
             adbStatus = "Connect and authorize an Android device before scanning installed apps."
             return
         }
+
         if (adbBusy || deviceInfoBusy || hardwareDiagnosticsBusy ||
             systemDiagnosticsBusy || appDiagnosticsBusy
         ) return
 
+        val filter = appDiagnosticsFilter
         val requestId = ++appDiagnosticsRequestId
         appDiagnosticsBusy = true
         appDiagnosticsReport = ""
@@ -1034,8 +1091,8 @@ class MainActivity : ComponentActivity() {
         activityScope.launch {
             try {
                 val report = withContext(Dispatchers.IO) {
-                    val output = activeClient.shell(APP_DIAGNOSTICS_COMMAND).output
-                    formatAppDiagnostics(output)
+                    val output = activeClient.shell(filter.command).output
+                    AppDiagnostics.format(output, filter)
                 }
 
                 if (appDiagnosticsRequestId == requestId &&
@@ -1043,7 +1100,7 @@ class MainActivity : ComponentActivity() {
                     adbConnected
                 ) {
                     appDiagnosticsReport = report
-                    adbStatus = "Installed application inventory collected. No apps were changed."
+                    adbStatus = "Application inventory collected. No apps were changed."
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

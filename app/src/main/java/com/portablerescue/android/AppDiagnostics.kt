@@ -1,38 +1,60 @@
+
 package com.portablerescue.android
 
 /**
- * Fixed, read-only command for listing third-party installed packages.
- * It does not inspect private app data or modify installed applications.
+ * Read-only Android application inventory.
  */
-internal const val APP_DIAGNOSTICS_COMMAND =
-    "pm list packages -3"
+internal object AppDiagnostics {
 
-internal fun formatAppDiagnostics(rawOutput: String): String {
-    val packages = rawOutput
-        .lineSequence()
-        .map { it.trim() }
-        .filter { it.startsWith("package:") }
-        .map { it.removePrefix("package:").trim() }
-        .filter { it.isNotBlank() }
-        .distinct()
-        .sorted()
-        .toList()
+    enum class Filter(val title: String, val command: String) {
+        ALL("All Apps", "pm list packages -f"),
+        SYSTEM("System Apps", "pm list packages -f -s"),
+        USER("User Apps", "pm list packages -f -3"),
+        ENABLED("Enabled Apps", "pm list packages -f -e"),
+        DISABLED("Disabled Apps", "pm list packages -f -d")
+    }
 
-    return buildString {
-        appendLine("INSTALLED THIRD-PARTY APPLICATIONS")
-        appendLine()
+    fun format(rawOutput: String, filter: Filter): String {
+        val packages = rawOutput
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.startsWith("package:") }
+            .map { it.removePrefix("package:") }
+            .map { entry ->
+                val packageName = entry.substringAfterLast("=")
+                val apkPath = entry.substringBeforeLast(
+                    "=",
+                    missingDelimiterValue = ""
+                )
+                packageName to apkPath
+            }
+            .filter { it.first.isNotBlank() }
+            .distinctBy { it.first }
+            .sortedBy { it.first }
+            .toList()
 
-        if (packages.isEmpty()) {
-            appendLine("No third-party package entries were returned.")
-            appendLine("The device may restrict package-list access, or no matching apps may be installed.")
-        } else {
-            appendLine("Applications found: ${packages.size}")
+        return buildString {
+            appendLine("ANDROID APPLICATION INVENTORY")
+            appendLine("Category: ${filter.title}")
             appendLine()
 
-            packages.forEach { appendLine(it) }
-        }
+            if (packages.isEmpty()) {
+                appendLine("No package entries were returned.")
+                appendLine("Package access may be restricted.")
+            } else {
+                appendLine("Applications found: ${packages.size}")
+                appendLine()
 
-        appendLine()
-        appendLine("Read-only package inventory. No applications were changed.")
+                packages.forEach { (name, path) ->
+                    appendLine(name)
+                    if (path.isNotBlank()) {
+                        appendLine("  APK: $path")
+                    }
+                    appendLine()
+                }
+            }
+
+            appendLine("Read-only inventory. No applications were changed.")
+        }
     }
 }
