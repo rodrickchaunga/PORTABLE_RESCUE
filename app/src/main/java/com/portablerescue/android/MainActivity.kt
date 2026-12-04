@@ -1,6 +1,7 @@
 package com.portablerescue.android
 
 import android.app.PendingIntent
+import androidx.compose.foundation.layout.Row
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -12,6 +13,8 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -87,6 +91,13 @@ class MainActivity : ComponentActivity() {
     private var appDiagnosticsBusy by mutableStateOf(false)
     private var appDiagnosticsRequestId = 0L
     private var appDiagnosticsReport by mutableStateOf("")
+    private var deviceInfoCollectedAt by mutableStateOf("")
+    private var hardwareCollectedAt by mutableStateOf("")
+    private var systemCollectedAt by mutableStateOf("")
+    private var appsCollectedAt by mutableStateOf("")
+    private var includeSystemLogsInExport by mutableStateOf(false)
+    private var diagnosticReportPreview by mutableStateOf("")
+    private var reportExportStatus by mutableStateOf("")
     private var appDiagnosticsFilter by mutableStateOf(AppDiagnostics.Filter.ALL)
     private var selectedScreen by mutableStateOf(0)
 
@@ -183,6 +194,34 @@ class MainActivity : ComponentActivity() {
         refreshDevices()
 
         setContent {
+            val reportSaveLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("text/plain")
+            ) { uri ->
+                if (uri == null) {
+                    reportExportStatus = "Report export cancelled."
+                } else {
+                    val reportContent = diagnosticReportPreview
+                    reportExportStatus = "Saving diagnostic report..."
+
+                    activityScope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val output = contentResolver.openOutputStream(uri)
+                                    ?: error("Android could not open the selected destination.")
+                                output.bufferedWriter(Charsets.UTF_8).use {
+                                    it.write(reportContent)
+                                }
+                            }
+                        }
+
+                        reportExportStatus = result.fold(
+                            { "Report saved successfully." },
+                            { "Report save failed: ${it.message ?: "Unknown storage error"}" }
+                        )
+                    }
+                }
+            }
+
             MaterialTheme {
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
@@ -267,6 +306,73 @@ class MainActivity : ComponentActivity() {
                                                 Text(status)
                                                 Button(onClick = { refreshDevices() }) {
                                                     Text("Refresh USB devices")
+                                                }
+                                            }
+                                        }
+                                    }
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(
+                                                modifier = Modifier.padding(14.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    "DIAGNOSTIC REPORTS CENTRE",
+                                                    style = MaterialTheme.typography.titleMedium
+                                                )
+                                                Text(
+                                                    "Combine the latest collected device, hardware, system and application results into one report."
+                                                )
+                                                Text(
+                                                    "System logs can contain private information. Include them only after reviewing them."
+                                                )
+                                                Row(
+                                                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                                                ) {
+                                                    Checkbox(
+                                                        checked = includeSystemLogsInExport,
+                                                        onCheckedChange = {
+                                                            includeSystemLogsInExport = it
+                                                        }
+                                                    )
+                                                    Text("Include system logs in exported report")
+                                                }
+                                                Button(
+                                                    enabled = adbConnected && !adbBusy &&
+                                                        !deviceInfoBusy && !hardwareDiagnosticsBusy &&
+                                                        !systemDiagnosticsBusy && !appDiagnosticsBusy,
+                                                    onClick = {
+                                                        diagnosticReportPreview = DiagnosticReports.build(
+                                                            connectionStatus = adbStatus,
+                                                            targetDevice = adbDeviceName
+                                                                ?: adbTargetDeviceName.orEmpty(),
+                                                            deviceReport = adbReport,
+                                                            deviceTime = deviceInfoCollectedAt,
+                                                            hardwareReport = hardwareDiagnosticsReport,
+                                                            hardwareTime = hardwareCollectedAt,
+                                                            systemReport = systemDiagnosticsReport,
+                                                            systemTime = systemCollectedAt,
+                                                            appReport = appDiagnosticsReport,
+                                                            appTime = appsCollectedAt,
+                                                            includeSystemLogs = includeSystemLogsInExport
+                                                        )
+                                                        reportSaveLauncher.launch(
+                                                            "Pocket_Rescue_Report.txt"
+                                                        )
+                                                    }
+                                                ) {
+                                                    Text("Export diagnostic report")
+                                                }
+                                                if (diagnosticReportPreview.isNotBlank()) {
+                                                    Text(
+                                                        "Report prepared. Choose a destination in the Android Save As screen."
+                                                    )
+                                                }
+                                                if (reportExportStatus.isNotBlank()) {
+                                                    Text(
+                                                        reportExportStatus,
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
                                                 }
                                             }
                                         }
@@ -754,6 +860,15 @@ class MainActivity : ComponentActivity() {
         adbConnected = false
         adbBusy = true
         adbReport = ""
+        deviceInfoCollectedAt = ""
+        hardwareDiagnosticsReport = ""
+        hardwareCollectedAt = ""
+        systemDiagnosticsReport = ""
+        systemCollectedAt = ""
+        appDiagnosticsReport = ""
+        appsCollectedAt = ""
+        diagnosticReportPreview = ""
+        reportExportStatus = ""
         deviceInfoRequestId++
         deviceInfoBusy = false
         hardwareDiagnosticsRequestId++
@@ -889,6 +1004,7 @@ class MainActivity : ComponentActivity() {
                     adbConnected = true
                     adbBusy = false
                     adbReport = report
+                    deviceInfoCollectedAt = DiagnosticReports.timestamp()
                     adbStatus = "ADB authenticated. Device information retrieved."
                 }
             } catch (e: Exception) {
@@ -961,6 +1077,7 @@ class MainActivity : ComponentActivity() {
 
                 if (deviceInfoRequestId == requestId && adbClient === activeClient && adbConnected) {
                     adbReport = report
+                    deviceInfoCollectedAt = DiagnosticReports.timestamp()
                     adbStatus = "Device information refreshed successfully."
                 }
             } catch (e: Exception) {
@@ -1011,6 +1128,7 @@ class MainActivity : ComponentActivity() {
                     adbConnected
                 ) {
                     hardwareDiagnosticsReport = report
+                    hardwareCollectedAt = DiagnosticReports.timestamp()
                     adbStatus = "Hardware diagnostics completed. All checks were read-only."
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1053,6 +1171,7 @@ class MainActivity : ComponentActivity() {
                     adbConnected
                 ) {
                     systemDiagnosticsReport = report
+                    systemCollectedAt = DiagnosticReports.timestamp()
                     adbStatus = "System log snapshot collected. No device settings were changed."
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1100,6 +1219,7 @@ class MainActivity : ComponentActivity() {
                     adbConnected
                 ) {
                     appDiagnosticsReport = report
+                    appsCollectedAt = DiagnosticReports.timestamp()
                     adbStatus = "Application inventory collected. No apps were changed."
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1142,6 +1262,12 @@ class MainActivity : ComponentActivity() {
         adbTargetDeviceName = null
         adbConnected = false
         adbReport = ""
+        deviceInfoCollectedAt = ""
+        hardwareCollectedAt = ""
+        systemCollectedAt = ""
+        appsCollectedAt = ""
+        diagnosticReportPreview = ""
+        reportExportStatus = ""
         adbBusy = oldClient != null
         deviceInfoRequestId++
         deviceInfoBusy = false
