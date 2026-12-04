@@ -84,6 +84,9 @@ class MainActivity : ComponentActivity() {
     private var systemDiagnosticsBusy by mutableStateOf(false)
     private var systemDiagnosticsRequestId = 0L
     private var systemDiagnosticsReport by mutableStateOf("")
+    private var appDiagnosticsBusy by mutableStateOf(false)
+    private var appDiagnosticsRequestId = 0L
+    private var appDiagnosticsReport by mutableStateOf("")
     private var selectedScreen by mutableStateOf(0)
 
     private var usbDevices by mutableStateOf<List<UsbDevice>>(emptyList())
@@ -214,6 +217,12 @@ class MainActivity : ComponentActivity() {
                                 icon = { Text("LOG") },
                                 label = { Text("System") }
                             )
+                            NavigationBarItem(
+                                selected = selectedScreen == 5,
+                                onClick = { selectedScreen = 5 },
+                                icon = { Text("APP") },
+                                label = { Text("Apps") }
+                            )
                         }
                     }
                 ) { innerPadding ->
@@ -234,7 +243,9 @@ class MainActivity : ComponentActivity() {
                                 1 -> "Android Debug Bridge"
                                 2 -> "Device information"
                                 3 -> "Read-only hardware checks"
-                                else -> "Recent Android warnings and errors"
+                                4 -> "Recent Android warnings and errors"
+                                5 -> "Installed applications"
+                                else -> "USB repair workstation"
                             },
                             style = MaterialTheme.typography.titleSmall
                         )
@@ -378,7 +389,8 @@ class MainActivity : ComponentActivity() {
                                                 )
                                                 Button(
                                                     enabled = adbConnected && !adbBusy &&
-                                                        !deviceInfoBusy && !hardwareDiagnosticsBusy,
+                                                        !deviceInfoBusy && !hardwareDiagnosticsBusy &&
+                                                        !systemDiagnosticsBusy && !appDiagnosticsBusy,
                                                     onClick = { refreshDeviceInformation() }
                                                 ) {
                                                     Text(
@@ -419,7 +431,7 @@ class MainActivity : ComponentActivity() {
                                                 Button(
                                                     enabled = adbConnected && !adbBusy &&
                                                         !deviceInfoBusy && !hardwareDiagnosticsBusy &&
-                                                        !systemDiagnosticsBusy,
+                                                        !systemDiagnosticsBusy && !appDiagnosticsBusy,
                                                     onClick = { refreshSystemDiagnostics() }
                                                 ) {
                                                     Text(
@@ -439,7 +451,54 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            else -> {
+                            5 -> {
+                                LazyColumn(
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    item {
+                                        Card(modifier = Modifier.fillMaxWidth()) {
+                                            Column(
+                                                modifier = Modifier.padding(16.dp),
+                                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Text(
+                                                    "APP DIAGNOSTICS CENTRE",
+                                                    style = MaterialTheme.typography.titleMedium
+                                                )
+                                                Text(
+                                                    if (adbConnected)
+                                                        "Read-only inventory of third-party applications installed on the connected Android device."
+                                                    else
+                                                        "Connect and authorize an Android device with ADB to inspect its installed application packages."
+                                                )
+                                                Text(
+                                                    "Privacy note: this lists package names only. It does not access private app data or modify applications."
+                                                )
+                                                Button(
+                                                    enabled = adbConnected && !adbBusy &&
+                                                        !deviceInfoBusy && !hardwareDiagnosticsBusy &&
+                                                        !systemDiagnosticsBusy && !appDiagnosticsBusy,
+                                                    onClick = { refreshAppDiagnostics() }
+                                                ) {
+                                                    Text(
+                                                        if (appDiagnosticsBusy)
+                                                            "Reading installed apps..."
+                                                        else "Scan installed apps"
+                                                    )
+                                                }
+                                                if (appDiagnosticsReport.isNotBlank()) {
+                                                    Text(
+                                                        appDiagnosticsReport,
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            3 -> {
                                 LazyColumn(
                                     modifier = Modifier.weight(1f).fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -462,7 +521,8 @@ class MainActivity : ComponentActivity() {
                                                 )
                                                 Button(
                                                     enabled = adbConnected && !adbBusy &&
-                                                        !deviceInfoBusy && !hardwareDiagnosticsBusy,
+                                                        !deviceInfoBusy && !hardwareDiagnosticsBusy &&
+                                                        !systemDiagnosticsBusy && !appDiagnosticsBusy,
                                                     onClick = { refreshHardwareDiagnostics() }
                                                 ) {
                                                     Text(
@@ -644,6 +704,9 @@ class MainActivity : ComponentActivity() {
         hardwareDiagnosticsRequestId++
         hardwareDiagnosticsBusy = false
         hardwareDiagnosticsReport = ""
+        appDiagnosticsRequestId++
+        appDiagnosticsBusy = false
+        appDiagnosticsReport = ""
         adbStatus = "Preparing ADB connection."
 
         activityScope.launch {
@@ -819,7 +882,7 @@ class MainActivity : ComponentActivity() {
             adbStatus = "Connect and authorize an Android device before refreshing its information."
             return
         }
-        if (deviceInfoBusy || hardwareDiagnosticsBusy || systemDiagnosticsBusy) return
+        if (deviceInfoBusy || hardwareDiagnosticsBusy || systemDiagnosticsBusy || appDiagnosticsBusy) return
 
         val requestId = ++deviceInfoRequestId
         deviceInfoBusy = true
@@ -864,7 +927,7 @@ class MainActivity : ComponentActivity() {
             adbStatus = "Connect and authorize an Android device before running hardware diagnostics."
             return
         }
-        if (deviceInfoBusy || hardwareDiagnosticsBusy || systemDiagnosticsBusy) return
+        if (deviceInfoBusy || hardwareDiagnosticsBusy || systemDiagnosticsBusy || appDiagnosticsBusy) return
 
         val requestId = ++hardwareDiagnosticsRequestId
         hardwareDiagnosticsBusy = true
@@ -918,7 +981,7 @@ class MainActivity : ComponentActivity() {
             adbStatus = "Connect and authorize an Android device before collecting system logs."
             return
         }
-        if (deviceInfoBusy || hardwareDiagnosticsBusy || systemDiagnosticsBusy) return
+        if (deviceInfoBusy || hardwareDiagnosticsBusy || systemDiagnosticsBusy || appDiagnosticsBusy) return
 
         val requestId = ++systemDiagnosticsRequestId
         systemDiagnosticsBusy = true
@@ -949,6 +1012,51 @@ class MainActivity : ComponentActivity() {
             } finally {
                 if (systemDiagnosticsRequestId == requestId) {
                     systemDiagnosticsBusy = false
+                }
+            }
+        }
+    }
+
+    private fun refreshAppDiagnostics() {
+        val activeClient = adbClient
+        if (activeClient == null || !adbConnected) {
+            adbStatus = "Connect and authorize an Android device before scanning installed apps."
+            return
+        }
+        if (adbBusy || deviceInfoBusy || hardwareDiagnosticsBusy ||
+            systemDiagnosticsBusy || appDiagnosticsBusy
+        ) return
+
+        val requestId = ++appDiagnosticsRequestId
+        appDiagnosticsBusy = true
+        appDiagnosticsReport = ""
+
+        activityScope.launch {
+            try {
+                val report = withContext(Dispatchers.IO) {
+                    val output = activeClient.shell(APP_DIAGNOSTICS_COMMAND).output
+                    formatAppDiagnostics(output)
+                }
+
+                if (appDiagnosticsRequestId == requestId &&
+                    adbClient === activeClient &&
+                    adbConnected
+                ) {
+                    appDiagnosticsReport = report
+                    adbStatus = "Installed application inventory collected. No apps were changed."
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (appDiagnosticsRequestId == requestId &&
+                    adbClient === activeClient
+                ) {
+                    appDiagnosticsReport =
+                        "App inventory failed: ${e.message ?: "Package access may be restricted."}"
+                }
+            } finally {
+                if (appDiagnosticsRequestId == requestId) {
+                    appDiagnosticsBusy = false
                 }
             }
         }
@@ -986,6 +1094,9 @@ class MainActivity : ComponentActivity() {
         systemDiagnosticsRequestId++
         systemDiagnosticsBusy = false
         systemDiagnosticsReport = ""
+        appDiagnosticsRequestId++
+        appDiagnosticsBusy = false
+        appDiagnosticsReport = ""
         adbStatus = message
 
         if (oldClient != null) {
