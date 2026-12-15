@@ -44,7 +44,17 @@ internal object DiagnosticReports {
 
         appendLine("CONNECTION")
         appendLine("Status: $connectionStatus")
-        appendLine("Target: ${targetDevice.ifBlank { "Not identified" }}")
+        val model = deviceReport.lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("Model:") }
+            ?.removePrefix("Model:")?.trim().orEmpty()
+        val targetLabel = when {
+            model.isNotBlank() && targetDevice.isNotBlank() -> "$model (USB $targetDevice)"
+            model.isNotBlank() -> model
+            targetDevice.isNotBlank() -> targetDevice
+            else -> "Not identified"
+        }
+        appendLine("Target: $targetLabel")
         appendLine()
 
         section("DEVICE INFORMATION", deviceReport, deviceTime)

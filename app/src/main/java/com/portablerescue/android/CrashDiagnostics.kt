@@ -122,6 +122,54 @@ internal object CrashDiagnostics {
         return counts.toList().sortedByDescending { it.second }.toMap(linkedMapOf())
     }
 
+    const val DROPBOX_DETAIL_TAGS = "data_app_crash data_app_native_crash data_app_anr system_app_crash system_app_anr"
+
+    /**
+     * Parses `dumpsys dropbox --print <tag>` output: each record starts with a
+     * "YYYY-MM-DD HH:MM:SS tag (text, N bytes)" header followed by "Process:" /
+     * "Subject:" lines, a blank line, then the exception or reason text.
+     */
+    fun parseDropboxRecords(raw: String): List<Event> {
+        val out = mutableListOf<Event>()
+        var time = ""
+        var tag = ""
+        var process = ""
+        var detail = ""
+        var afterBlank = false
+
+        fun flush() {
+            if (time.isNotEmpty()) {
+                val kind = when {
+                    tag.endsWith("_anr") -> Kind.ANR
+                    tag.contains("native") -> Kind.NATIVE_CRASH
+                    else -> Kind.JAVA_CRASH
+                }
+                out += Event(kind, time, process.ifBlank { "unknown process" }, detail.ifBlank { "No detail recorded" })
+            }
+            time = ""; tag = ""; process = ""; detail = ""; afterBlank = false
+        }
+
+        raw.lineSequence().forEach { line ->
+            val header = dropboxEntry.find(line.trim())
+            if (header != null && !line.startsWith("\t") && !line.startsWith(" ")) {
+                flush()
+                time = header.groupValues[1]
+                tag = header.groupValues[2]
+                return@forEach
+            }
+            if (time.isEmpty()) return@forEach
+            val s = line.trim()
+            when {
+                s.startsWith("Process:") && process.isEmpty() -> process = s.removePrefix("Process:").trim()
+                s.startsWith("Subject:") && detail.isEmpty() -> detail = s.removePrefix("Subject:").trim().take(160)
+                s.isEmpty() -> afterBlank = true
+                afterBlank && detail.isEmpty() && !line.startsWith("\t") && !s.startsWith("at ") -> detail = s.take(160)
+            }
+        }
+        flush()
+        return out.sortedBy { it.time }
+    }
+
     private fun hint(tag: String): String? = when {
         tag == "system_server_watchdog" -> "System server hung and was restarted by the watchdog. Can cause soft reboots."
         tag == "system_server_crash" -> "Core Android system process crashed. Can cause restarts or bootloops."
@@ -134,12 +182,10 @@ internal object CrashDiagnostics {
         else -> null
     }
 
-    fun format(rawLog: String, rawDropbox: String): String = buildString {
+    fun format(rawLog: String, rawDropbox: String, rawDropboxDetails: String = ""): String = buildString {
         val events = parseEvents(rawLog)
         val dropbox = parseDropbox(rawDropbox)
-
-        appendLine("CRASH AND ANR INVESTIGATION")
-        appendLine()
+        val records = parseDropboxRecords(rawDropboxDetails)
 
         appendLine("RECENT EVENTS (from error-level logs)")
         if (events.isEmpty()) {
@@ -177,6 +223,16 @@ internal object CrashDiagnostics {
             }
         }
         appendLine()
+
+        if (records.isNotEmpty()) {
+            appendLine("RECORDED APP CRASHES AND ANRs (DropBox, newest last)")
+            records.takeLast(15).forEach {
+                appendLine("  ${it.time}  ${it.kind.title}")
+                appendLine("    ${it.process}")
+                appendLine("    ${it.detail}")
+            }
+            appendLine()
+        }
 
         appendLine("Read-only investigation. Frequent crashes in one process point to that app;")
         appendLine("watchdog, system server or kernel entries point to system-level problems.")

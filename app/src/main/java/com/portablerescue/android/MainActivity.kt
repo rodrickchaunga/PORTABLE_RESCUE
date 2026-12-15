@@ -1243,7 +1243,14 @@ class MainActivity : ComponentActivity() {
                     val dropbox = runCatching {
                         activeClient.shell(CrashDiagnostics.DROPBOX_COMMAND).output
                     }.getOrDefault("")
-                    CrashDiagnostics.format(log, dropbox)
+                    val details = StringBuilder()
+                    CrashDiagnostics.DROPBOX_DETAIL_TAGS.split(" ").forEach { tag ->
+                        val out = runCatching {
+                            activeClient.shell("dumpsys dropbox --print $tag").output
+                        }.getOrDefault("")
+                        details.appendLine(out.takeLast(60000))
+                    }
+                    CrashDiagnostics.format(log, dropbox, details.toString())
                 }
 
                 if (crashDiagnosticsRequestId == requestId &&

@@ -18,7 +18,7 @@ internal val HARDWARE_DIAGNOSTIC_COMMANDS = listOf(
     HardwareDiagnosticCommand("Hardware platform", "getprop ro.hardware"),
     HardwareDiagnosticCommand("SoC model", "getprop ro.soc.model"),
     HardwareDiagnosticCommand("Board platform", "getprop ro.board.platform"),
-    HardwareDiagnosticCommand("CPU details", "head -n 24 /proc/cpuinfo")
+    HardwareDiagnosticCommand("CPU details", "cat /proc/cpuinfo")
 )
 
 internal fun formatHardwareDiagnostics(outputs: Map<String, String>): String =
@@ -144,25 +144,26 @@ internal fun formatHardwareDiagnostics(outputs: Map<String, String>): String =
         if (cpuInfo.startsWith("Unavailable:") || cpuInfo.startsWith("Not reported")) {
             appendLine("CPU details: $cpuInfo")
         } else {
-            val usefulLines = cpuInfo.lineSequence()
-                .map { it.trim() }
-                .filter {
-                    it.startsWith("processor", true) ||
-                    it.startsWith("model name", true) ||
-                    it.startsWith("hardware", true) ||
-                    it.startsWith("cpu architecture", true) ||
-                    it.startsWith("cpu implementer", true) ||
-                    it.startsWith("cpu part", true) ||
-                    it.startsWith("cpu variant", true) ||
-                    it.startsWith("cpu revision", true)
-                }
-                .distinct()
-                .take(12)
-                .toList()
-            if (usefulLines.isEmpty()) {
+            val lines = cpuInfo.lineSequence().map { it.trim() }.toList()
+            fun value(prefix: String): List<String> = lines
+                .filter { it.startsWith(prefix, true) }
+                .map { it.substringAfter(":", "").trim() }
+            val cores = lines.count { it.startsWith("processor", true) }
+            if (cores == 0) {
                 appendLine("CPU details: Not exposed by this device.")
             } else {
-                usefulLines.forEach { appendLine(it) }
+                appendLine("CPU cores: $cores")
+                value("model name").firstOrNull()?.let { appendLine("CPU model: $it") }
+                value("hardware").firstOrNull()?.let { appendLine("CPU hardware: $it") }
+                value("cpu architecture").firstOrNull()?.let { appendLine("CPU architecture: $it") }
+                value("cpu implementer").firstOrNull()?.let { appendLine("CPU implementer: $it") }
+                val parts = value("cpu part").groupingBy { it }.eachCount()
+                if (parts.isNotEmpty()) {
+                    appendLine(
+                        "CPU core types (part id x count): " +
+                            parts.entries.joinToString(", ") { "${it.key} x ${it.value}" }
+                    )
+                }
             }
         }
 
