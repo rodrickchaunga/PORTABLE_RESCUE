@@ -21,6 +21,32 @@ internal val HARDWARE_DIAGNOSTIC_COMMANDS = listOf(
     HardwareDiagnosticCommand("CPU details", "cat /proc/cpuinfo")
 )
 
+/** Maps ARM Ltd. CPU part ids to core names. Other vendors are shown as raw ids. */
+private fun armCoreName(implementer: String?, part: String): String {
+    if (implementer?.lowercase() != "0x41") return part
+    val name = when (part.lowercase()) {
+        "0xd03" -> "Cortex-A53"
+        "0xd04" -> "Cortex-A35"
+        "0xd05" -> "Cortex-A55"
+        "0xd07" -> "Cortex-A57"
+        "0xd08" -> "Cortex-A72"
+        "0xd09" -> "Cortex-A73"
+        "0xd0a" -> "Cortex-A75"
+        "0xd0b" -> "Cortex-A76"
+        "0xd0d" -> "Cortex-A77"
+        "0xd41" -> "Cortex-A78"
+        "0xd44" -> "Cortex-X1"
+        "0xd46" -> "Cortex-A510"
+        "0xd47" -> "Cortex-A710"
+        "0xd48" -> "Cortex-X2"
+        "0xd4d" -> "Cortex-A715"
+        "0xd80" -> "Cortex-A520"
+        "0xd81" -> "Cortex-A720"
+        else -> null
+    }
+    return if (name != null) "$name ($part)" else part
+}
+
 internal fun formatHardwareDiagnostics(outputs: Map<String, String>): String =
     buildString {
         appendLine("READ-ONLY HARDWARE DIAGNOSTICS")
@@ -157,11 +183,14 @@ internal fun formatHardwareDiagnostics(outputs: Map<String, String>): String =
                 value("hardware").firstOrNull()?.let { appendLine("CPU hardware: $it") }
                 value("cpu architecture").firstOrNull()?.let { appendLine("CPU architecture: $it") }
                 value("cpu implementer").firstOrNull()?.let { appendLine("CPU implementer: $it") }
+                val implementer = value("cpu implementer").firstOrNull()
                 val parts = value("cpu part").groupingBy { it }.eachCount()
                 if (parts.isNotEmpty()) {
                     appendLine(
-                        "CPU core types (part id x count): " +
-                            parts.entries.joinToString(", ") { "${it.key} x ${it.value}" }
+                        "CPU core types: " +
+                            parts.entries.joinToString(", ") {
+                                "${armCoreName(implementer, it.key)} x ${it.value}"
+                            }
                     )
                 }
             }

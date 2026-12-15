@@ -88,6 +88,10 @@ class MainActivity : ComponentActivity() {
     private var systemDiagnosticsBusy by mutableStateOf(false)
     private var systemDiagnosticsRequestId = 0L
     private var systemDiagnosticsReport by mutableStateOf("")
+    private var fastbootBusy by mutableStateOf(false)
+    private var fastbootRequestId = 0L
+    private var fastbootDeviceId by mutableStateOf(-1)
+    private var fastbootReport by mutableStateOf("")
     private var crashDiagnosticsBusy by mutableStateOf(false)
     private var crashDiagnosticsRequestId = 0L
     private var crashDiagnosticsReport by mutableStateOf("")
@@ -438,6 +442,24 @@ class MainActivity : ComponentActivity() {
                                                             }
                                                         )
                                                     }
+                                                    if (FastbootDiagnostics.isFastbootDevice(device)) {
+                                                        Button(
+                                                            enabled = usbPermissions[device.deviceId] == true &&
+                                                                !fastbootBusy,
+                                                            onClick = { readFastbootInfo(device) }
+                                                        ) {
+                                                            Text(
+                                                                if (fastbootBusy && fastbootDeviceId == device.deviceId)
+                                                                    "Reading Fastboot information..."
+                                                                else "Read Fastboot information (read-only)"
+                                                            )
+                                                        }
+                                                        if (fastbootDeviceId == device.deviceId &&
+                                                            fastbootReport.isNotBlank()
+                                                        ) {
+                                                            Text(fastbootReport, style = MaterialTheme.typography.bodySmall)
+                                                        }
+                                                    }
                                                     Text(inspectionReport, style = MaterialTheme.typography.bodySmall)
                                                 }
                                             }
@@ -446,7 +468,7 @@ class MainActivity : ComponentActivity() {
                                     item {
                                         Text(
                                             "More repair tools will be added in dedicated sections. " +
-                                                "Fastboot and flashing are not available yet.",
+                                                "Fastboot information is read-only. Unlocking and flashing are not available yet.",
                                             style = MaterialTheme.typography.bodySmall
                                         )
                                     }
@@ -748,9 +770,55 @@ class MainActivity : ComponentActivity() {
         usbPermissions = devices.associate { device ->
             device.deviceId to usbManager.hasPermission(device)
         }
+        if (devices.none { it.deviceId == fastbootDeviceId }) {
+            fastbootRequestId++
+            fastbootBusy = false
+            fastbootReport = ""
+            fastbootDeviceId = -1
+        }
 
         if (devices.isNotEmpty() && inspectionReport == "Device disconnected.") {
             inspectionReport = "Device detected. You can inspect its USB interfaces."
+        }
+    }
+
+    private fun readFastbootInfo(device: UsbDevice) {
+        if (fastbootBusy) return
+        if (!usbManager.hasPermission(device)) {
+            status = "Grant USB permission before reading Fastboot information."
+            return
+        }
+        if (adbConnected && adbDeviceName == device.deviceName) {
+            fastbootReport = "This device is connected using ADB. Disconnect ADB first."
+            fastbootDeviceId = device.deviceId
+            return
+        }
+
+        val requestId = ++fastbootRequestId
+        fastbootBusy = true
+        fastbootDeviceId = device.deviceId
+        fastbootReport = ""
+
+        activityScope.launch {
+            try {
+                val report = withContext(Dispatchers.IO) {
+                    FastbootDiagnostics.collect(usbManager, device)
+                }
+                if (fastbootRequestId == requestId) {
+                    fastbootReport = report
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (fastbootRequestId == requestId) {
+                    fastbootReport =
+                        "Fastboot read failed: ${e.message ?: "The device may have been unplugged."}"
+                }
+            } finally {
+                if (fastbootRequestId == requestId) {
+                    fastbootBusy = false
+                }
+            }
         }
     }
 

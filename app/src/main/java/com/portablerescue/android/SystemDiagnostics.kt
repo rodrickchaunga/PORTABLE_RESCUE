@@ -14,17 +14,40 @@ private val NOISE_MARKERS = listOf(
     "Athena"                             // vendor debug banner
 )
 
+private val STACK_LINE = Regex(
+    """^\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+\d+\s+\d+\s+[VDIWEF]\s+.+?:\s+(at\s+\S+\(|\.\.\. \d+ more)"""
+)
+
 internal fun formatSystemDiagnostics(rawOutput: String): String = buildString {
     appendLine("RECENT ANDROID WARNINGS AND ERRORS")
     appendLine()
     val allLines = rawOutput.trim().lines()
     val kept = allLines.filterNot { line -> NOISE_MARKERS.any { line.contains(it) } }
     val hidden = allLines.size - kept.size
-    val output = kept.joinToString("\n").trim()
+    var collapsed = 0
+    var run = 0
+    val compact = mutableListOf<String>()
+    for (line in kept) {
+        if (STACK_LINE.containsMatchIn(line)) {
+            run++
+            collapsed++
+        } else {
+            if (run > 0) {
+                compact += "    ... $run stack lines hidden"
+                run = 0
+            }
+            compact += line
+        }
+    }
+    if (run > 0) compact += "    ... $run stack lines hidden"
+    val output = compact.joinToString("\n").trim()
     if (hidden > 0) {
         appendLine("Hidden $hidden routine lines (SELinux audits, property denials, vendor debug messages).")
-        appendLine()
     }
+    if (collapsed > 0) {
+        appendLine("Collapsed $collapsed stack-trace lines. Only the first line of each error is shown.")
+    }
+    if (hidden > 0 || collapsed > 0) appendLine()
     if (output.isBlank()) {
         appendLine("No warning or error entries were returned.")
         appendLine("The device may restrict log access, or no matching entries may be available.")
