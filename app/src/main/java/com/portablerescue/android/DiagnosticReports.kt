@@ -26,6 +26,8 @@ internal object DiagnosticReports {
         hardwareTime: String,
         systemReport: String,
         systemTime: String,
+        crashReport: String = "",
+        crashTime: String = "",
         appReport: String,
         appTime: String,
         includeSystemLogs: Boolean
@@ -50,6 +52,7 @@ internal object DiagnosticReports {
 
         if (includeSystemLogs) {
             section("SYSTEM WARNINGS AND ERRORS", systemReport, systemTime)
+            section("CRASH AND ANR INVESTIGATION", crashReport, crashTime)
         } else {
             appendLine("SYSTEM LOGS")
             appendLine("Not included. System logs may contain private information.")

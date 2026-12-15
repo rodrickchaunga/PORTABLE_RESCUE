@@ -88,6 +88,10 @@ class MainActivity : ComponentActivity() {
     private var systemDiagnosticsBusy by mutableStateOf(false)
     private var systemDiagnosticsRequestId = 0L
     private var systemDiagnosticsReport by mutableStateOf("")
+    private var crashDiagnosticsBusy by mutableStateOf(false)
+    private var crashDiagnosticsRequestId = 0L
+    private var crashDiagnosticsReport by mutableStateOf("")
+    private var crashCollectedAt by mutableStateOf("")
     private var appDiagnosticsBusy by mutableStateOf(false)
     private var appDiagnosticsRequestId = 0L
     private var appDiagnosticsReport by mutableStateOf("")
@@ -340,7 +344,7 @@ class MainActivity : ComponentActivity() {
                                                 Button(
                                                     enabled = adbConnected && !adbBusy &&
                                                         !deviceInfoBusy && !hardwareDiagnosticsBusy &&
-                                                        !systemDiagnosticsBusy && !appDiagnosticsBusy,
+                                                        !systemDiagnosticsBusy && !crashDiagnosticsBusy && !appDiagnosticsBusy,
                                                     onClick = {
                                                         diagnosticReportPreview = DiagnosticReports.build(
                                                             connectionStatus = adbStatus,
@@ -352,6 +356,8 @@ class MainActivity : ComponentActivity() {
                                                             hardwareTime = hardwareCollectedAt,
                                                             systemReport = systemDiagnosticsReport,
                                                             systemTime = systemCollectedAt,
+                                                            crashReport = crashDiagnosticsReport,
+                                                            crashTime = crashCollectedAt,
                                                             appReport = appDiagnosticsReport,
                                                             appTime = appsCollectedAt,
                                                             includeSystemLogs = includeSystemLogsInExport
@@ -497,7 +503,7 @@ class MainActivity : ComponentActivity() {
                                                 Button(
                                                     enabled = adbConnected && !adbBusy &&
                                                         !deviceInfoBusy && !hardwareDiagnosticsBusy &&
-                                                        !systemDiagnosticsBusy && !appDiagnosticsBusy,
+                                                        !systemDiagnosticsBusy && !crashDiagnosticsBusy && !appDiagnosticsBusy,
                                                     onClick = { refreshDeviceInformation() }
                                                 ) {
                                                     Text(
@@ -538,7 +544,7 @@ class MainActivity : ComponentActivity() {
                                                 Button(
                                                     enabled = adbConnected && !adbBusy &&
                                                         !deviceInfoBusy && !hardwareDiagnosticsBusy &&
-                                                        !systemDiagnosticsBusy && !appDiagnosticsBusy,
+                                                        !systemDiagnosticsBusy && !crashDiagnosticsBusy && !appDiagnosticsBusy,
                                                     onClick = { refreshSystemDiagnostics() }
                                                 ) {
                                                     Text(
@@ -550,6 +556,32 @@ class MainActivity : ComponentActivity() {
                                                 if (systemDiagnosticsReport.isNotBlank()) {
                                                     Text(
                                                         systemDiagnosticsReport,
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
+                                                }
+                                                Text(
+                                                    "CRASH AND ANR INVESTIGATION",
+                                                    style = MaterialTheme.typography.titleMedium
+                                                )
+                                                Text(
+                                                    "Summarize recent app crashes, native crashes, ANRs and " +
+                                                        "system restart records. Read-only."
+                                                )
+                                                Button(
+                                                    enabled = adbConnected && !adbBusy &&
+                                                        !deviceInfoBusy && !hardwareDiagnosticsBusy &&
+                                                        !systemDiagnosticsBusy && !crashDiagnosticsBusy && !appDiagnosticsBusy,
+                                                    onClick = { refreshCrashDiagnostics() }
+                                                ) {
+                                                    Text(
+                                                        if (crashDiagnosticsBusy)
+                                                            "Investigating..."
+                                                        else "Investigate crashes and ANRs"
+                                                    )
+                                                }
+                                                if (crashDiagnosticsReport.isNotBlank()) {
+                                                    Text(
+                                                        crashDiagnosticsReport,
                                                         style = MaterialTheme.typography.bodySmall
                                                     )
                                                 }
@@ -638,7 +670,7 @@ class MainActivity : ComponentActivity() {
                                                 Button(
                                                     enabled = adbConnected && !adbBusy &&
                                                         !deviceInfoBusy && !hardwareDiagnosticsBusy &&
-                                                        !systemDiagnosticsBusy && !appDiagnosticsBusy,
+                                                        !systemDiagnosticsBusy && !crashDiagnosticsBusy && !appDiagnosticsBusy,
                                                     onClick = { refreshAppDiagnostics() }
                                                 ) {
                                                     Text(
@@ -683,7 +715,7 @@ class MainActivity : ComponentActivity() {
                                                 Button(
                                                     enabled = adbConnected && !adbBusy &&
                                                         !deviceInfoBusy && !hardwareDiagnosticsBusy &&
-                                                        !systemDiagnosticsBusy && !appDiagnosticsBusy,
+                                                        !systemDiagnosticsBusy && !crashDiagnosticsBusy && !appDiagnosticsBusy,
                                                     onClick = { refreshHardwareDiagnostics() }
                                                 ) {
                                                     Text(
@@ -865,6 +897,8 @@ class MainActivity : ComponentActivity() {
         hardwareCollectedAt = ""
         systemDiagnosticsReport = ""
         systemCollectedAt = ""
+        crashDiagnosticsReport = ""
+        crashCollectedAt = ""
         appDiagnosticsReport = ""
         appsCollectedAt = ""
         diagnosticReportPreview = ""
@@ -1053,7 +1087,7 @@ class MainActivity : ComponentActivity() {
             adbStatus = "Connect and authorize an Android device before refreshing its information."
             return
         }
-        if (deviceInfoBusy || hardwareDiagnosticsBusy || systemDiagnosticsBusy || appDiagnosticsBusy) return
+        if (deviceInfoBusy || hardwareDiagnosticsBusy || systemDiagnosticsBusy || crashDiagnosticsBusy || appDiagnosticsBusy) return
 
         val requestId = ++deviceInfoRequestId
         deviceInfoBusy = true
@@ -1099,7 +1133,7 @@ class MainActivity : ComponentActivity() {
             adbStatus = "Connect and authorize an Android device before running hardware diagnostics."
             return
         }
-        if (deviceInfoBusy || hardwareDiagnosticsBusy || systemDiagnosticsBusy || appDiagnosticsBusy) return
+        if (deviceInfoBusy || hardwareDiagnosticsBusy || systemDiagnosticsBusy || crashDiagnosticsBusy || appDiagnosticsBusy) return
 
         val requestId = ++hardwareDiagnosticsRequestId
         hardwareDiagnosticsBusy = true
@@ -1154,7 +1188,7 @@ class MainActivity : ComponentActivity() {
             adbStatus = "Connect and authorize an Android device before collecting system logs."
             return
         }
-        if (deviceInfoBusy || hardwareDiagnosticsBusy || systemDiagnosticsBusy || appDiagnosticsBusy) return
+        if (deviceInfoBusy || hardwareDiagnosticsBusy || systemDiagnosticsBusy || crashDiagnosticsBusy || appDiagnosticsBusy) return
 
         val requestId = ++systemDiagnosticsRequestId
         systemDiagnosticsBusy = true
@@ -1191,6 +1225,52 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun refreshCrashDiagnostics() {
+        val activeClient = adbClient
+        if (activeClient == null || !adbConnected) {
+            adbStatus = "Connect and authorize an Android device before investigating crashes."
+            return
+        }
+        if (deviceInfoBusy || hardwareDiagnosticsBusy || systemDiagnosticsBusy || crashDiagnosticsBusy || appDiagnosticsBusy) return
+
+        val requestId = ++crashDiagnosticsRequestId
+        crashDiagnosticsBusy = true
+
+        activityScope.launch {
+            try {
+                val report = withContext(Dispatchers.IO) {
+                    val log = activeClient.shell(CrashDiagnostics.LOG_COMMAND).output
+                    val dropbox = runCatching {
+                        activeClient.shell(CrashDiagnostics.DROPBOX_COMMAND).output
+                    }.getOrDefault("")
+                    CrashDiagnostics.format(log, dropbox)
+                }
+
+                if (crashDiagnosticsRequestId == requestId &&
+                    adbClient === activeClient &&
+                    adbConnected
+                ) {
+                    crashDiagnosticsReport = report
+                    crashCollectedAt = DiagnosticReports.timestamp()
+                    adbStatus = "Crash and ANR investigation complete. No device settings were changed."
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (crashDiagnosticsRequestId == requestId &&
+                    adbClient === activeClient
+                ) {
+                    crashDiagnosticsReport =
+                        "Crash investigation failed: ${e.message ?: "Access may be restricted."}"
+                }
+            } finally {
+                if (crashDiagnosticsRequestId == requestId) {
+                    crashDiagnosticsBusy = false
+                }
+            }
+        }
+    }
+
     private fun refreshAppDiagnostics() {
         val activeClient = adbClient
         if (activeClient == null || !adbConnected) {
@@ -1199,7 +1279,7 @@ class MainActivity : ComponentActivity() {
         }
 
         if (adbBusy || deviceInfoBusy || hardwareDiagnosticsBusy ||
-            systemDiagnosticsBusy || appDiagnosticsBusy
+            systemDiagnosticsBusy || crashDiagnosticsBusy || appDiagnosticsBusy
         ) return
 
         val filter = appDiagnosticsFilter
@@ -1277,6 +1357,10 @@ class MainActivity : ComponentActivity() {
         systemDiagnosticsRequestId++
         systemDiagnosticsBusy = false
         systemDiagnosticsReport = ""
+        crashDiagnosticsRequestId++
+        crashDiagnosticsBusy = false
+        crashDiagnosticsReport = ""
+        crashCollectedAt = ""
         appDiagnosticsRequestId++
         appDiagnosticsBusy = false
         appDiagnosticsReport = ""
